@@ -23,10 +23,12 @@ export function systemPrompt(prefs = {}) {
     ? `\n\nHere is a post the seller wrote herself. Match its tone, wording style, emoji use and layout, but use only the new product's own details and never copy this example's product or prices:\n"""\n${prefs.example}\n"""`
     : '';
   const cats = prefs.categories || [];
-  const shape = `{"is_underwear": boolean, "item_type": string, "title": string, "colours": string, "sizes": string, "details": string, "description": string, "prices": [{"label": string, "amount": number}]${cats.length ? ', "category": string' : ''}}`;
+  const shape = `{"is_underwear": boolean, "item_type": string, "brand": string, "title": string, "colours": string, "sizes": string, "details": string, "description": string, "prices": [{"label": string, "amount": number}]${cats.length ? ', "category": string' : ''}}`;
   const categoryRule = cats.length
     ? `\n- category must be exactly one of ${cats.map((c) => `"${c}"`).join(', ')}, or "other" if none of them fits. Decide from the pictures as well as the words.`
     : '';
+  const known = (prefs.brandNames || []).slice(0, 80);
+  const brandRule = prefs.protectBrands === false ? '' : `\n- brand is the product's brand name exactly as the vendor wrote it (for example \"Gucci\" or \"Versace\"), or an empty string if there is none. Brand names are facts, not vendor wording: ALWAYS keep a brand name, spelled the same way, in title and description. Never drop it, translate it or swap it for a similar word. A brand is the maker of the product, not the vendor's own shop name.${known.length ? ` Brands the seller deals in include: ${known.join(', ')}.` : ''}`;
   return `You help a small online seller who re-posts products from her vendors.
 You receive one vendor post: one or more pictures (several pictures from the same post may be shown) and the vendor's caption. The caption applies to all the pictures. Reply with ONLY a JSON object, no other text:
 
@@ -34,7 +36,7 @@ ${shape}
 
 Rules:
 - is_underwear is true if ANY picture shows bras, boxers, briefs, panties, underpants, lingerie or similar. Trousers or outer "pants" are NOT underwear. Use the pictures as well as the words.
-- item_type is 2-4 words, for example "ankara gown".${categoryRule}
+- item_type is 2-4 words, for example "ankara gown".${brandRule}${categoryRule}
 - The vendor's wording belongs to the vendor. Write title, description and details in completely new, original words of your own. Do NOT copy the vendor's sentences or phrases, and do not just tidy them up. Keep only the facts (what the item is, colours, sizes, materials, quantities) and say them fresh, staying accurate. Look at the pictures to describe the item in your own way.
 - title is a short product name written by you ("Cute bow hoodie and jeans set").
 - colours lists the colours or variants on offer ("pink and blue"). Empty string if none.
@@ -45,7 +47,7 @@ Rules:
 - In title, colours, sizes, details and description:
   * Do NOT put any price, price list or number of naira anywhere. Prices are added separately.
   * Never use underscores or rows of hyphens. Use at most one hyphen, and only inside a range such as "2-4". Ignore any word that is cut off at the end of the vendor's caption ("fi", "availab"); do not repeat or guess it.
-  * Leave out vendor names, phone numbers, social handles, links, greetings, "DM to order", "contact me", slogans, shorthand like "bg", and any generic filler or hype ("new arrival", "luxury", "hot sale").
+  * Leave out the vendor's own shop name (not product brands), phone numbers, social handles, links, greetings, "DM to order", "contact me", slogans, shorthand like "bg", and any generic filler or hype ("new arrival", "luxury", "hot sale").
   * Language: ${prefs.language || 'English'}.
   * ${EMOJI[prefs.emojiLevel] || EMOJI.few}
   * ${LENGTH[prefs.length] || LENGTH.short}
@@ -69,6 +71,7 @@ function normalise(raw) {
     isUnderwear: raw.is_underwear === true,
     category: String(raw.category || '').trim().toLowerCase().slice(0, 40),
     itemType: String(raw.item_type || '').slice(0, 60),
+    brand: String(raw.brand || '').trim().slice(0, 60),
     description: String(raw.description || raw.caption || '').trim(),
     title: String(raw.title || '').trim(),
     colours: String(raw.colours || raw.colors || '').trim(),

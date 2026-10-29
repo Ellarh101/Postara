@@ -1,6 +1,7 @@
 // Turns a raw vendor post (pictures + caption) into a ready-to-send post:
 // filter, price + profit, and a caption laid out the way you chose.
 import { AiTemporaryError } from './ai.js';
+import { brandList, findBrands, missingBrands } from './brands.js';
 import { classifyByWords, pickCategory } from './categories.js';
 import { dropCutOffEnd, tidyCaption } from './tidy.js';
 import { cleanSizes, extractSizes } from './filters.js';
@@ -104,6 +105,7 @@ export function createPipeline({ store, getSettings, ai }) {
           hashtags: settings.hashtags, style: settings.captionStyle, business: settings.businessName,
           example: settings.captionExample.trim(), removePhrases: settings.removePhrases,
           categories: settings.categories,
+          protectBrands: settings.protectBrands, brandNames: brandList(settings.brands),
         },
       });
     } catch (e) {
@@ -168,8 +170,23 @@ export function createPipeline({ store, getSettings, ai }) {
       needsReview = true;
     }
 
+    // Brand names the vendor used must still be in the caption we wrote.
+    if (settings.protectBrands) {
+      const lost = missingBrands(original, caption, settings.brands);
+      if (lost.length) {
+        notes.push(`The brand ${lost.join(', ')} is in the vendor post but not in the new caption. Please add it back.`);
+        needsReview = true;
+      }
+    }
+
     // Which of the seller's categories this is (bags, shoes...). The AI says; the words are the back-up.
     const category = pickCategory(result?.category, `${result?.itemType || ''} ${fields.title} ${original}`, settings.categories);
+
+    // Remember the price, so changes over time can be seen. Kept apart from the posts, which are cleared daily.
+    const brand = result?.brand || findBrands(`${original} ${caption}`, settings.brands)[0] || '';
+    if (lines.length) {
+      store.addPrice({ item_id: id, vendor_jid: item.vendor_jid, brand, item_type: result?.itemType || fields.title || '', category, lines });
+    }
 
     store.updateItem(id, {
       final_caption: caption,

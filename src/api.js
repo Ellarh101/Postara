@@ -5,6 +5,7 @@ import { normaliseName, OTHER } from './categories.js';
 import { composeCaption } from './pipeline.js';
 import { localParts } from './scheduler.js';
 import { sanitize } from './settings.js';
+import { priceTrends, trendsCsv } from './prices.js';
 
 function publicItem(i, vendors) {
   return {
@@ -39,6 +40,14 @@ export function createApi({ store, settings, wa, scheduler, pipeline, ai, aiConf
       aiReady: ai.isEnabled(),
     });
   });
+
+  // How prices from each vendor moved over time (kept longer than the posts themselves).
+  const trendsFor = (req) => {
+    const days = Math.min(365, Math.max(1, Number(req.query.days) || 90));
+    return priceTrends(store.priceRows(Date.now() - days * 86_400_000), { vendors: settings.get().vendorChats, q: String(req.query.q || '') });
+  };
+  app.get('/prices', (req, res) => res.json(trendsFor(req)));
+  app.get('/prices.csv', (req, res) => res.type('text/csv').set('Content-Disposition', 'attachment; filename="postara-prices.csv"').send(trendsCsv(trendsFor(req))));
 
   app.get('/ai', (req, res) => res.json(aiConfig.publicView()));
   app.put('/ai', (req, res) => res.json(aiConfig.save(req.body || {})));

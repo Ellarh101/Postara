@@ -58,6 +58,23 @@ A WhatsApp link should only be running in one place at a time. Your settings do 
 copy the phone's `data` folder into the server's `data` folder first if you want to keep them
 (then stop the phone app before you start the server).
 
+## On Render (keeps your data)
+
+Render's free plan wipes its files every time the app restarts or is redeployed. That would delete every account,
+WhatsApp link, setting and the price history. To keep them:
+
+1. In Render, create the service from this repo (it uses the `Dockerfile` and `render.yaml`) on a **paid** plan.
+2. Make sure a **disk** is attached with the mount path `/data` (`render.yaml` does this for you).
+3. In **Environment**, set `ADMIN_PASSWORD` (and optionally `GEMINI_API_KEY` or `ANTHROPIC_API_KEY`). Never put keys in GitHub.
+4. Open the live address, sign in as `admin`, then link WhatsApp (Home, Link your WhatsApp).
+
+Good to know:
+- Only data inside `/data` survives. Everything else is rebuilt on each deploy.
+- Render takes a snapshot of the disk every 24 hours. Adding a disk also means a short gap (a few seconds) during each redeploy.
+- A service with a disk runs as a single copy. That is what Postara needs, because each WhatsApp link may only run in one place.
+- Do not run the phone copy and the Render copy on the same WhatsApp number at the same time.
+- Price history is kept separately from the posts, so the daily clean-up of old posts never touches it.
+
 ## Without Docker
 
     npm install

@@ -1,0 +1,25 @@
+# Postara on Render. The disk is what keeps accounts, WhatsApp links, settings and price history
+# when the service restarts or is redeployed. A disk needs a paid plan (not the free one).
+services:
+  - type: web
+    name: postara
+    runtime: docker
+    plan: starter
+    healthCheckPath: /health
+    envVars:
+      - key: DATA_DIR
+        value: /data
+      - key: TRUST_PROXY
+        value: "1"
+      - key: POSTER_SUPERVISED
+        value: "1"
+      - key: ADMIN_PASSWORD
+        sync: false        # you type this in the Render dashboard; it is never stored in GitHub
+      - key: GEMINI_API_KEY
+        sync: false        # optional: each person can also add their own key in Settings
+      - key: ANTHROPIC_API_KEY
+        sync: false        # optional
+    disk:
+      name: postara-data
+      mountPath: /data
+      sizeGB: 1

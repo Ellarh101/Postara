@@ -15,7 +15,7 @@ const ITEM_DEFAULTS = {
 const activityAt = (i) => Math.max(i.posted_at || i.created_at || 0, i.sent_at || 0);
 
 export function createStore(file = null) {
-  let data = { kv: {}, chats: {}, contacts: {}, items: [], sends: {}, log: [], nextId: 1 };
+  let data = { kv: {}, chats: {}, contacts: {}, items: [], sends: {}, log: [], nextId: 1, priceHistory: [] };
 
   if (file && fs.existsSync(file)) {
     try {
@@ -72,6 +72,19 @@ export function createStore(file = null) {
 
   return {
     flush,
+
+    // Price history is kept apart from the posts, so it survives the daily clean-up of old posts.
+    // One row per vendor post: when it was seen, who sold it, what it was, the vendor's price and ours.
+    // Preparing the same post again replaces its row instead of adding a second one.
+    addPrice(row) {
+      const clean = { ts: Date.now(), item_id: null, vendor_jid: null, brand: '', item_type: '', category: '', lines: [], ...row };
+      const at = clean.item_id == null ? -1 : data.priceHistory.findIndex((r) => r.item_id === clean.item_id);
+      if (at >= 0) data.priceHistory[at] = { ...clean, ts: data.priceHistory[at].ts };
+      else data.priceHistory.push(clean);
+      if (data.priceHistory.length > 20_000) data.priceHistory.splice(0, data.priceHistory.length - 20_000);
+      save();
+    },
+    priceRows: (sinceTs = 0) => data.priceHistory.filter((r) => r.ts >= sinceTs).map((r) => ({ ...r, lines: r.lines.map((l) => ({ ...l })) })),
 
     getKv: (key) => (key in data.kv ? data.kv[key] : null),
     setKv(key, value) {

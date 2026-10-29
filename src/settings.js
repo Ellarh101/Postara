@@ -47,6 +47,8 @@ export const DEFAULTS = {
   captionStyle: 'Warm and friendly, like a good online seller in Nigeria.',
   captionExample: '',       // a post written in the seller's own style, for the AI to copy
   removePhrases: [],        // words and phrases cut out of every vendor caption, like "new arrival"
+  protectBrands: true,      // keep brand names (Gucci, Versace...) in the rewritten caption
+  brands: [],               // the seller's own brand names, added to the built-in list
   captionPlacement: 'all',  // which pictures of a set carry the caption: 'first' | 'last' | 'all'
   reviewBeforeSending: false,
   extraBlockedWords: [],
@@ -145,6 +147,17 @@ export function sanitize(input, base = DEFAULTS) {
   if (has('removePhrases')) {
     const list = Array.isArray(i.removePhrases) ? i.removePhrases : String(i.removePhrases).split(/[,\n]/);
     s.removePhrases = [...new Set(list.map((w) => String(w).trim().toLowerCase().slice(0, 60)).filter(Boolean))].slice(0, 100);
+  }
+  if (has('protectBrands')) s.protectBrands = !!i.protectBrands;
+  if (has('brands')) {
+    const list = Array.isArray(i.brands) ? i.brands : String(i.brands).split(/[,\n]/);
+    const seen = new Set();
+    s.brands = list.map((w) => String(w).trim().slice(0, 40)).filter((w) => {
+      const k = w.toLowerCase();
+      if (w.length < 2 || seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    }).slice(0, 200);
   }
   if (has('captionPlacement')) s.captionPlacement = oneOf(i.captionPlacement, ['first', 'last', 'all'], s.captionPlacement);
   if (has('reviewBeforeSending')) s.reviewBeforeSending = !!i.reviewBeforeSending;

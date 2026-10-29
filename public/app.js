@@ -113,7 +113,7 @@ const autosize = (ta) => { ta.style.height = 'auto'; ta.style.height = Math.max(
 
 // ---------- state + navigation ----------
 const view = $('#view');
-const TABS = ['home', 'posts', 'settings', 'log'];
+const TABS = ['home', 'posts', 'prices', 'settings', 'log'];
 const TITLES = { home: 'Home', posts: 'Posts', settings: 'Settings', log: 'Log' };
 const BRAND = $('#title').textContent;
 const fromHash = () => (TABS.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'home');
@@ -845,6 +845,32 @@ function removeSection() {
       .map((w) => h('button', { class: 'chip-btn', type: 'button', onclick: () => add(w) }, w))));
 }
 
+function brandSection() {
+  const chips = h('div', { class: 'tokens' });
+  const input = h('input', { type: 'text', placeholder: 'Type a brand, then tap Add', 'aria-label': 'Brand to keep', autocapitalize: 'words' });
+  const draw = () => {
+    chips.replaceChildren(...(S.brands.length
+      ? S.brands.map((w) => h('span', { class: 'chip' }, w, h('button', { type: 'button', 'aria-label': `Remove ${w}`, onclick: () => { S.brands = S.brands.filter((x) => x !== w); draw(); checkDirty(); } }, '×')))
+      : [h('span', { class: 'muted' }, 'Only the built-in brands (Gucci, Versace, Nike and more) are protected so far.')]));
+  };
+  const add = (text) => {
+    for (const w of String(text).split(',').map((x) => x.trim()).filter(Boolean)) {
+      if (!S.brands.some((x) => x.toLowerCase() === w.toLowerCase())) S.brands.push(w);
+    }
+    draw();
+    checkDirty();
+  };
+  draw();
+  return h('section', { class: 'card' },
+    h('h2', {}, 'Brand names'),
+    switchRow('Keep brand names', 'The new caption always keeps brands like Gucci or Versace. If one goes missing, the post waits in Posts for you to check.', S.protectBrands, (v) => (S.protectBrands = v)),
+    h('p', { class: 'muted' }, 'Add brands that are not in the built-in list.'),
+    chips,
+    h('div', { class: 'row' },
+      h('div', { class: 'grow' }, input),
+      h('button', { class: 'btn', type: 'button', onclick: () => { add(input.value); input.value = ''; } }, 'Add')));
+}
+
 function layoutSection() {
   const area = h('textarea', { style: 'min-height:8rem', 'aria-label': 'Caption layout', oninput: (e) => { S.template = e.target.value; autosize(e.target); } }, S.template);
   const insert = (token) => {
@@ -1001,6 +1027,7 @@ async function renderSettings() {
       switchRow('Post items with no price', 'Turn off to skip vendor posts where no price is found.', S.postItemsWithoutPrice, (v) => (S.postItemsWithoutPrice = v))), `${S.profitPercent}%${S.profitFixed ? ` + ${S.profitFixed}` : ''}`),
     fold('layout', layoutSection(), 'Your layout'),
     fold('remove', removeSection(), n(S.removePhrases.length, 'word')),
+    fold('brands', brandSection(), S.protectBrands ? `kept${S.brands.length ? ` · ${n(S.brands.length, 'own brand')}` : ''}` : 'off'),
     fold('voice', h('section', {},
       h('h2', {}, 'How the words sound'),
       field('Language', textField('captionLanguage', { placeholder: 'English, Pidgin, Yoruba…' }), 'The AI writes the product description in this language.'),
@@ -1028,6 +1055,30 @@ $('#save').addEventListener('click', () => guard(async () => {
 }));
 $('#discard').addEventListener('click', () => guard(renderSettings));
 
+// ---------- Prices ----------
+let priceQuery = '';
+async function renderPrices() {
+  const [rows, set] = await Promise.all([api(`/api/prices?q=${encodeURIComponent(priceQuery)}`), api('/api/settings')]);
+  if (tab !== 'prices') return;
+  const sym = set.currency || '₦';
+  const search = h('input', { type: 'search', placeholder: 'Search brand or item', value: priceQuery, 'aria-label': 'Search prices', 'data-keep': '1',
+    onchange: (e) => { priceQuery = e.target.value.trim(); guard(renderPrices); } });
+  const arrow = (r) => (r.change > 0 ? `▲ ${money(r.change, sym)} (+${r.changePercent}%)` : r.change < 0 ? `▼ ${money(-r.change, sym)} (${r.changePercent}%)` : 'No change');
+  view.replaceChildren(
+    h('section', { class: 'card' },
+      h('h2', {}, 'Price tracker'),
+      h('p', { class: 'muted' }, 'Every vendor price the app reads is remembered here, so you can see when a vendor raises or lowers a price. Items are matched by vendor, brand and kind of item.'),
+      h('div', { class: 'row' }, h('div', { class: 'grow' }, search),
+        h('a', { class: 'btn', href: `/api/prices.csv?q=${encodeURIComponent(priceQuery)}`, download: 'postara-prices.csv' }, 'Download CSV'))),
+    rows.length ? rows.map((r) => h('section', { class: 'card' },
+      h('h3', {}, r.name),
+      h('p', { class: 'muted' }, [r.vendor, r.category].filter(Boolean).join(' · ') || 'Vendor unknown'),
+      h('p', {}, `Vendor price now: ${money(r.latestVendor, sym)}${r.latestSelling ? ` · You sell at ${money(r.latestSelling, sym)}` : ''}`),
+      h('p', { class: 'muted', style: r.change > 0 ? 'color:var(--danger)' : '' }, `Last change: ${arrow(r)}`),
+      h('p', { class: 'muted' }, `Seen ${r.count} time${r.count === 1 ? '' : 's'} · low ${money(r.lowest, sym)} · high ${money(r.highest, sym)} · last seen ${when(r.lastSeen)}`)))
+      : h('section', { class: 'card' }, h('p', { class: 'muted' }, priceQuery ? 'Nothing matches that search.' : 'No prices yet. They appear here as vendor posts are prepared.')));
+}
+
 // ---------- Log ----------
 async function renderLog() {
   const lines = await api('/api/log');
@@ -1041,7 +1092,7 @@ async function renderLog() {
 function show() {
   postsDirty = false;
   window.scrollTo(0, 0);
-  const run = { home: renderHome, posts: renderPosts, settings: renderSettings, log: renderLog }[tab];
+  const run = { home: renderHome, posts: renderPosts, prices: renderPrices, settings: renderSettings, log: renderLog }[tab];
   guard(run);
 }
 
