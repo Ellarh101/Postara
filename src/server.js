@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import express from 'express';
 import { createApi } from './api.js';
+import { restoreBackup } from './backup.js';
 import { MIN_PASSWORD } from './users.js';
 
 const COOKIE = 'poster_session';
@@ -155,7 +156,15 @@ export function createServer({ config, users, tenants, updater, now = () => Date
     if (!tenant) return res.status(401).json({ error: 'Please sign in.' });
     let router = apis.get(tenant);
     if (!router) {
-      router = createApi({ ...tenant, updater, isAdmin: () => tenant.user.role === 'admin' });
+      const uid = tenant.user.id;
+      const restore = async (parsed) => {
+        // Stop this account, swap its files, then start it again from the restored ones.
+        apis.delete(tenant);
+        tenants.stop(uid);
+        await new Promise((r) => setTimeout(r, 300)); // lets a last WhatsApp save finish before the files are replaced
+        try { restoreBackup(tenant.dir, parsed); } finally { tenants.get(uid); }
+      };
+      router = createApi({ ...tenant, updater, isAdmin: () => tenant.user.role === 'admin', version: config.version, restore });
       apis.set(tenant, router);
     }
     router(req, res, next);

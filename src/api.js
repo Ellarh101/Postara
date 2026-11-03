@@ -6,6 +6,7 @@ import { composeCaption } from './pipeline.js';
 import { localParts } from './scheduler.js';
 import { sanitize } from './settings.js';
 import { priceTrends, trendsCsv } from './prices.js';
+import { BackupError, makeBackup, readBackup } from './backup.js';
 
 function publicItem(i, vendors) {
   return {
@@ -24,7 +25,7 @@ function publicItem(i, vendors) {
   };
 }
 
-export function createApi({ store, settings, wa, scheduler, pipeline, ai, aiConfig, updater, isAdmin }) {
+export function createApi({ store, settings, wa, scheduler, pipeline, ai, aiConfig, updater, isAdmin, dir, user, version, restore }) {
   const app = express.Router();
   // App updates change the program for everybody on this server, so only the admin may use them.
   const adminOnly = (req, res, next) => (isAdmin() ? next() : res.status(403).json({ error: 'Only the admin can update the app.' }));
@@ -48,6 +49,23 @@ export function createApi({ store, settings, wa, scheduler, pipeline, ai, aiConf
   };
   app.get('/prices', (req, res) => res.json(trendsFor(req)));
   app.get('/prices.csv', (req, res) => res.type('text/csv').set('Content-Disposition', 'attachment; filename="postara-prices.csv"').send(trendsCsv(trendsFor(req))));
+
+  // A file with this account's WhatsApp link, settings and price history, to keep on the phone.
+  // It holds secrets (the WhatsApp login and the AI key), so it is only ever sent to the signed-in owner.
+  app.get('/backup', (req, res) => {
+    const file = makeBackup({ dir, store, username: user.username, version });
+    const day = new Date().toISOString().slice(0, 10);
+    res.set({ 'Content-Type': 'application/octet-stream', 'Content-Disposition': `attachment; filename="postara-backup-${day}.postara"`, 'Cache-Control': 'no-store' }).send(file);
+  });
+  app.post('/restore', express.raw({ type: () => true, limit: '30mb' }), async (req, res) => {
+    try {
+      const parsed = readBackup(Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0));
+      await restore(parsed);
+      res.json({ ok: true, savedAt: parsed.createdAt });
+    } catch (e) {
+      res.status(e instanceof BackupError ? 400 : 500).json({ error: e instanceof BackupError ? e.message : 'The backup could not be restored.' });
+    }
+  });
 
   app.get('/ai', (req, res) => res.json(aiConfig.publicView()));
   app.put('/ai', (req, res) => res.json(aiConfig.save(req.body || {})));

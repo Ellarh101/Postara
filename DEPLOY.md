@@ -75,6 +75,15 @@ Good to know:
 - Do not run the phone copy and the Render copy on the same WhatsApp number at the same time.
 - Price history is kept separately from the posts, so the daily clean-up of old posts never touches it.
 
+## Backup and restore (keeps you linked after a reset)
+
+In **Settings, Backup**:
+- **Save backup to phone** downloads one `.postara` file with your WhatsApp link, settings and price history.
+- **Restore from a file** puts it all back. Posts waiting to go out are not part of a backup.
+- **Keep a copy on this phone** saves a fresh copy in your browser automatically while the app is open. If the app is reset, Home offers a one-tap restore.
+
+Good to know: the file holds your WhatsApp login and AI key, so keep it private. A backup is a snapshot: if WhatsApp changed the link after it was saved, you may still need to scan the code once. On a plan without a disk the app can also be asleep and miss vendor posts, which a backup cannot fix.
+
 ## Without Docker
 
     npm install

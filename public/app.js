@@ -369,8 +369,11 @@ function circles(counts) {
 async function renderHome() {
   const [st, set] = await Promise.all([api('/api/status'), api('/api/settings')]);
   updateHeader(st);
+  const copy = autoOn() ? await deviceCopy() : null;
+  saveDeviceCopy(st).catch(() => {});
   if (tab !== 'home') return;
   view.replaceChildren(
+    restoreOffer(st, set, copy),
     greeting(set),
     heroCard(st.schedule),
     updateBanner(),
@@ -1039,6 +1042,7 @@ async function renderSettings() {
       field('Which pictures carry the caption', selectField('captionPlacement', [['all', 'Every picture'], ['last', 'Only the last picture'], ['first', 'Only the first picture']]), 'For posts with several pictures. Every picture is best, so each one shows the price.'),
       switchRow('Review every post first', 'Recommended at the start. Posts wait in the Posts tab until you approve them. Posts with an unclear price always wait.', S.reviewBeforeSending, (v) => (S.reviewBeforeSending = v)),
       field('Never post items with these words', h('input', { type: 'text', value: S.extraBlockedWords.join(', '), autocapitalize: 'off', onchange: (e) => (S.extraBlockedWords = e.target.value.split(',').map((w) => w.trim()).filter(Boolean)) }), 'Separate with commas. Bras, boxers, panties and similar underwear are always skipped.')), `${S.captionLanguage} · emojis: ${S.emojiLevel}`),
+    fold('backup', backupSection(), autoOn() ? 'Copy on phone' : ''),
     fold('preview', previewSection(), 'Sample post'));
   view.querySelectorAll('textarea').forEach(autosize);
 }
@@ -1054,6 +1058,103 @@ $('#save').addEventListener('click', () => guard(async () => {
   if (saved.timezone !== wanted) renderSettings();
 }));
 $('#discard').addEventListener('click', () => guard(renderSettings));
+
+// ---------- Backup: a copy of your link and settings that lives on your phone ----------
+const autoKey = () => `postara.autobackup.${me?.username || 'me'}`;
+const autoOn = () => { try { return localStorage.getItem(autoKey()) === '1'; } catch { return false; } };
+const setAuto = (on) => { try { if (on) localStorage.setItem(autoKey(), '1'); else localStorage.removeItem(autoKey()); } catch { /* storage blocked */ } };
+
+const idb = () => new Promise((resolve, reject) => {
+  if (!window.indexedDB) return reject(new Error('This browser cannot keep a copy.'));
+  const r = indexedDB.open('postara', 1);
+  r.onupgradeneeded = () => r.result.createObjectStore('backups');
+  r.onsuccess = () => resolve(r.result);
+  r.onerror = () => reject(r.error);
+});
+const idbDo = async (mode, fn) => {
+  const db = await idb();
+  return new Promise((resolve, reject) => {
+    const req = fn(db.transaction('backups', mode).objectStore('backups'));
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+};
+const deviceCopy = () => idbDo('readonly', (st) => st.get(autoKey())).catch(() => null);
+
+// Keeps the copy on this phone fresh. It never replaces a good copy with an empty one: only while WhatsApp is linked.
+async function saveDeviceCopy(st) {
+  if (!autoOn()) return;
+  const old = await deviceCopy();
+  if (old && Date.now() - old.savedAt < 15 * 60_000) return;
+  if (st.whatsapp.connection !== 'open') return;
+  const res = await fetch('/api/backup');
+  if (!res.ok) return;
+  const data = await res.arrayBuffer();
+  await idbDo('readwrite', (store) => store.put({ data, savedAt: Date.now() }, autoKey()));
+}
+
+async function sendRestore(buffer) {
+  const res = await fetch('/api/restore', { method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body: buffer });
+  const data = await res.json().catch(() => ({}));
+  if (res.status === 401) { showLogin(); throw new Error('Please sign in.'); }
+  if (!res.ok) throw new Error(data.error || 'The backup could not be restored.');
+}
+
+// Shown on Home when the app looks freshly reset and this phone holds a saved copy.
+let offerDismissed = false;
+function restoreOffer(st, set, copy) {
+  const looksReset = st.whatsapp.connection !== 'open' && !set.vendorChats.length && !set.targetGroups.length;
+  if (!copy || offerDismissed || !looksReset) return '';
+  return h('section', { class: 'card' },
+    h('h2', {}, 'Restore your saved copy?'),
+    h('p', {}, `The app looks reset, but this phone kept a copy from ${when(copy.savedAt)}. Restoring brings back your WhatsApp link, settings and price history.`),
+    h('div', { class: 'row' },
+      h('button', { class: 'btn primary', onclick: () => guard(async () => {
+        await sendRestore(copy.data);
+        toast('Restored. Opening the app again…');
+        setTimeout(() => location.reload(), 900);
+      }) }, 'Restore'),
+      h('button', { class: 'btn', onclick: () => { offerDismissed = true; guard(renderHome); } }, 'Not now')));
+}
+
+function backupSection() {
+  const picker = h('input', { type: 'file', accept: '.postara,application/octet-stream', hidden: true, 'aria-label': 'Backup file' });
+  picker.addEventListener('change', () => {
+    const file = picker.files[0];
+    picker.value = '';
+    if (!file) return;
+    guard(async () => {
+      const ok = await ask({ title: 'Restore this backup?', body: 'This replaces your current WhatsApp link, settings and price history with the ones in the file. Posts waiting to go out are cleared.', confirm: 'Restore', danger: true });
+      if (!ok) return;
+      await sendRestore(await file.arrayBuffer());
+      toast('Restored. Opening the app again…');
+      setTimeout(() => location.reload(), 900);
+    });
+  });
+  const status = h('p', { class: 'muted' }, '');
+  const drawStatus = async () => {
+    const c = autoOn() ? await deviceCopy() : null;
+    status.textContent = !autoOn() ? '' : c ? `Last copy on this phone: ${when(c.savedAt)}` : 'No copy yet. It is saved the next time you open Home while WhatsApp is linked.';
+  };
+  drawStatus();
+  const auto = h('label', { class: 'switch-row' },
+    h('span', { class: 'txt' }, 'Keep a copy on this phone', h('small', {}, 'Saved automatically while the app is open. If the app is reset, one tap on Home brings everything back. Only turn this on for your own phone.')),
+    h('input', { type: 'checkbox', class: 'sw', role: 'switch', checked: autoOn(), onchange: (e) => {
+      setAuto(e.target.checked);
+      if (!e.target.checked) idbDo('readwrite', (st) => st.delete(autoKey())).catch(() => {});
+      else api('/api/status').then((st) => saveDeviceCopy(st)).then(drawStatus).catch(() => {});
+      drawStatus();
+    } }));
+  return h('section', { class: 'card' },
+    h('h2', {}, 'Backup'),
+    h('p', { class: 'muted' }, 'Save your WhatsApp link, settings and price history as one file on your phone. If the app is ever reset, restore it and you will not need to scan again. The file holds your WhatsApp login and AI key, so keep it private.'),
+    h('div', { class: 'row' },
+      h('a', { class: 'btn primary', href: '/api/backup', download: '' }, 'Save backup to phone'),
+      h('button', { class: 'btn', type: 'button', onclick: () => picker.click() }, 'Restore from a file')),
+    picker,
+    auto,
+    status);
+}
 
 // ---------- Prices ----------
 let priceQuery = '';
