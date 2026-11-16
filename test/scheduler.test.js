@@ -203,3 +203,35 @@ test('connection drops in the middle of a set: it resumes without repeating pict
   assert.equal(t.wa.sent.length, 3, 'only the two missing pictures were sent');
   assert.equal(t.store.getItem(1).status, 'sent');
 });
+
+test('switching posting off during the wait between posts ends the run right away', async () => {
+  const env = makeEnv({ targetGroups: [{ jid: G1, name: 'Group 1' }], postToStatus: false, postTime: '09:00', itemsPerDay: 3, pickOrder: 'oldest', gapMinMinutes: 10, gapMaxMinutes: 10 });
+  const wa = fakeWa();
+  let sleeps = 0;
+  const sleep = async () => {
+    sleeps += 1;
+    if (sleeps === 2) env.settings.save({ enabled: false }); // she taps "pause" during the gap
+  };
+  const sched = createScheduler({ store: env.store, getSettings: env.getSettings, wa, now: at('2026-10-10T09:00:00Z'), sleep, random: () => 0 });
+  for (let i = 0; i < 3; i++) addItem(env.store);
+
+  await sched.tick();
+  assert.equal(wa.sent.length, 1, 'only the first post went out');
+  assert.ok(sleeps < 10, 'it stopped waiting soon after the pause, not after the whole 10 minutes');
+
+  // The run is over, so turning posting back on works straight away instead of "a run is already in progress".
+  env.settings.save({ enabled: true });
+  assert.equal(sched.runNow().ok, true);
+});
+
+test('losing WhatsApp during the wait ends the run too', async () => {
+  const env = makeEnv({ targetGroups: [{ jid: G1, name: 'Group 1' }], postToStatus: false, postTime: '09:00', itemsPerDay: 3, pickOrder: 'oldest', gapMinMinutes: 10, gapMaxMinutes: 10 });
+  const wa = fakeWa();
+  let sleeps = 0;
+  const sleep = async () => { sleeps += 1; if (sleeps === 2) wa.open = false; };
+  const sched = createScheduler({ store: env.store, getSettings: env.getSettings, wa, now: at('2026-10-10T09:00:00Z'), sleep, random: () => 0 });
+  for (let i = 0; i < 3; i++) addItem(env.store);
+  await sched.tick();
+  assert.equal(wa.sent.length, 1);
+  assert.ok(sleeps < 10);
+});

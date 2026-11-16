@@ -110,6 +110,15 @@ export function createScheduler({ store, getSettings, wa, now = () => new Date()
     return finished;
   }
 
+  async function waitGap(ms) {
+    const step = 2_000;
+    for (let waited = 0; waited < ms; waited += step) {
+      await sleep(Math.min(step, ms - waited));
+      if (!wa.isOpen() || !getSettings().enabled) return false;
+    }
+    return true;
+  }
+
   async function runBatch(day, run = {}) {
     let first = true;
     let started = 0;
@@ -121,8 +130,9 @@ export function createScheduler({ store, getSettings, wa, now = () => new Date()
       if (!item) break;
       if (!first) {
         const minutes = s.gapMinMinutes + random() * (s.gapMaxMinutes - s.gapMinMinutes);
-        await sleep(minutes * 60_000);
-        if (!wa.isOpen()) break;
+        // The gap can be many minutes. Wait in short steps so that switching posting off, or losing
+        // WhatsApp, ends the run at once instead of leaving the app stuck on "Posting" until the gap is over.
+        if (!(await waitGap(minutes * 60_000))) break;
       }
       first = false;
       const ok = await sendOne(item, s, day);
