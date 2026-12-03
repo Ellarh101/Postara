@@ -229,6 +229,8 @@ export function createWhatsApp({ config, store, getSettings }) {
       }
       if (u.connection === 'close') {
         const code = u.lastDisconnect?.error?.output?.statusCode;
+        const why = u.lastDisconnect?.error?.message || 'unknown';
+        store.log('warn', `WhatsApp disconnected (code ${code ?? 'none'}: ${why})`);
         state.qr = null;
         if (code === DisconnectReason.loggedOut) {
           setConnection('logged_out');
@@ -245,7 +247,11 @@ export function createWhatsApp({ config, store, getSettings }) {
     });
 
     s.ev.on('messages.upsert', ({ messages, type }) => {
-      if (s !== sock || type !== 'notify') return;
+      if (s !== sock) return;
+      if (type !== 'notify') {
+        store.log('info', `Ignored ${messages.length} message(s) of type "${type}"`);
+        return;
+      }
       for (const m of messages) {
         queue = queue.then(() => handleMessage(m)).catch((e) => store.log('error', `Could not read a message: ${e.message}`));
       }
