@@ -248,7 +248,7 @@ export function createWhatsApp({ config, store, getSettings }) {
 
     s.ev.on('messages.upsert', ({ messages, type }) => {
       if (s !== sock) return;
-      if (type !== 'notify') {
+      if (type !== 'notify' && type !== 'append') {
         store.log('info', `Ignored ${messages.length} message(s) of type "${type}"`);
         return;
       }
