@@ -105,7 +105,7 @@ export function createScheduler({ store, getSettings, wa, now = () => new Date()
       store.updateItem(item.id, {
         status: anySent ? 'sent' : 'failed',
         sent_at: Date.now(),
-        note: anySent ? '' : 'Could not be sent to any group. See the Log tab.',
+        note: anySent ? '' : 'Could not be sent to any group. Check your WhatsApp connection and groups in Settings.',
       });
     }
     return finished;

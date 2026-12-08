@@ -96,6 +96,13 @@ const text = (v, max, fallback = '') => {
   return t.trim() ? t : fallback;
 };
 
+// The ready-made caption layouts a normal user can pick. Keep these the same as LAYOUTS in public/app.js.
+export const LAYOUT_PRESETS = [
+  '{description}\n\n{prices}\n\n{footer}',
+  '🛍️ {title}\n🎨 Colours: {colours}\n📏 Size: {sizes}\n{details}\n\n💰 {prices}\n\n{footer}',
+  '{title}\n\n{details}\n\n{prices}\n\n{footer}',
+];
+
 export function sanitize(input, base = DEFAULTS) {
   const s = { ...base };
   const i = input || {};
