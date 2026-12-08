@@ -235,3 +235,27 @@ test('losing WhatsApp during the wait ends the run too', async () => {
   assert.equal(wa.sent.length, 1);
   assert.ok(sleeps < 10);
 });
+
+test('Stop ends the run after the current post, keeps the rest queued, and leaves posting switched on', async () => {
+  const env = makeEnv({ targetGroups: [{ jid: G1, name: 'Group 1' }], postToStatus: false, postTime: '09:00', itemsPerDay: 5, pickOrder: 'oldest', gapMinMinutes: 10, gapMaxMinutes: 10 });
+  const wa = fakeWa();
+  let sched;
+  let sleeps = 0;
+  const sleep = async () => {
+    sleeps += 1;
+    if (sleeps === 2) assert.equal(sched.stopRun().ok, true); // she taps Stop during the gap
+  };
+  sched = createScheduler({ store: env.store, getSettings: env.getSettings, wa, now: at('2026-10-10T09:00:00Z'), sleep, random: () => 0 });
+  for (let i = 0; i < 4; i++) addItem(env.store);
+
+  assert.equal(sched.stopRun().ok, false, 'nothing to stop when no run is going');
+  await sched.tick();
+  assert.equal(wa.sent.length, 1, 'only the first post went out');
+  assert.ok(sleeps < 10, 'it stopped waiting soon after Stop, not after the whole gap');
+  assert.equal(env.getSettings().enabled, true, 'posting is still switched on');
+  assert.equal(env.store.getItem(2).status, 'approved', 'the unsent posts stay queued');
+
+  // A new run is not blocked, and is not stopped by the old request.
+  sleeps = 100;
+  assert.equal(sched.runNow().ok, true);
+});

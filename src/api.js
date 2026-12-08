@@ -193,6 +193,9 @@ export function createApi({ store, settings, wa, scheduler, pipeline, ai, aiConf
     res.json(scheduler.runNow({ category: wanted, count }));
   });
 
+  // The Stop button: ends the run that is posting now (after the current post).
+  app.post('/stop-run', (req, res) => res.json(scheduler.stopRun()));
+
   // Shows how a caption will look with the settings on screen (not saved yet).
   app.post('/preview', (req, res) => {
     const s = sanitize(req.body || {}, settings.get());
