@@ -24,6 +24,7 @@ export function localParts(date, timeZone) {
 
 export function createScheduler({ store, getSettings, wa, now = () => new Date(), sleep = realSleep, random = Math.random }) {
   let running = false;
+  let stopRequested = false; // set by the Stop button: the run ends after the post being sent finishes
   let timer = null;
   let warnedNoTargets = false;
 
@@ -114,7 +115,7 @@ export function createScheduler({ store, getSettings, wa, now = () => new Date()
     const step = 2_000;
     for (let waited = 0; waited < ms; waited += step) {
       await sleep(Math.min(step, ms - waited));
-      if (!wa.isOpen() || !getSettings().enabled) return false;
+      if (!wa.isOpen() || !getSettings().enabled || stopRequested) return false;
     }
     return true;
   }
@@ -124,7 +125,7 @@ export function createScheduler({ store, getSettings, wa, now = () => new Date()
     let started = 0;
     while (wa.isOpen()) {
       const s = getSettings();
-      if (!s.enabled) break;
+      if (!s.enabled || stopRequested) break;
       if (run.count != null && started >= run.count) break;
       const item = store.nextToSend(day, s.itemsPerDay, s.pickOrder, pickOpts(s, day, run));
       if (!item) break;
@@ -170,13 +171,24 @@ export function createScheduler({ store, getSettings, wa, now = () => new Date()
     const check = precheck(opts);
     if (!check.ok) return check;
     running = true;
+    stopRequested = false;
     try {
       await runBatch(check.day, { category: opts.category, count: opts.count });
     } catch (e) {
       store.log('error', `Posting run stopped: ${e.message}`);
     } finally {
       running = false;
+      stopRequested = false;
     }
+    return { ok: true };
+  }
+
+  // Used by the Stop button: ends the current run after the post being sent finishes.
+  // Posts not yet sent stay in the queue, and the "Posting is on" switch is not touched.
+  function stopRun() {
+    if (!running) return { ok: false, reason: 'Nothing is posting right now.' };
+    if (!stopRequested) store.log('info', 'Stop pressed: posting will end after the post being sent finishes');
+    stopRequested = true;
     return { ok: true };
   }
 
@@ -201,7 +213,7 @@ export function createScheduler({ store, getSettings, wa, now = () => new Date()
     let state;
     if (!s.enabled) state = 'paused';
     else if (!targetsOf(s).length) state = 'no_targets';
-    else if (running) state = 'sending';
+    else if (running) state = stopRequested ? 'stopping' : 'sending';
     else if (minutes < postMinutes(s)) state = 'waiting';
     else if (!wa.isOpen()) state = 'offline';
     else if (!store.nextToSend(day, s.itemsPerDay, s.pickOrder, pickOpts(s, day))) state = sent >= s.itemsPerDay ? 'done' : 'nothing_ready';
@@ -221,5 +233,5 @@ export function createScheduler({ store, getSettings, wa, now = () => new Date()
     clearInterval(timer);
   }
 
-  return { start, stop, tick, runNow, status };
+  return { start, stop, tick, runNow, stopRun, status };
 }

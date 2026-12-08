@@ -173,6 +173,7 @@ const STATE_TEXT = {
   paused: 'Posting is paused. Turn it back on in Settings.',
   no_targets: 'Choose the groups to post to in Settings.',
   sending: 'Posting right now…',
+  stopping: 'Stopping after the post being sent finishes…',
   due: 'Posting will start in a moment.',
   offline: 'No connection. Posts go out as soon as you are back online.',
   done: "Today's limit is reached. The rest wait for tomorrow.",
@@ -207,15 +208,25 @@ function heroCard(sch) {
     sch.category ? h('div', { class: 'today-cat' }, `Today: ${cap(sch.category)}`) : '',
     h('p', {}, stateText(sch)),
     strip,
-    h('button', {
-      class: 'btn', disabled: sch.state === 'sending',
-      onclick: () => guard(async () => {
-        if (!(await ask({ title: 'Post now?', body: sch.category ? `This starts posting today's category (${cap(sch.category)}) instead of waiting for the post time. It still keeps to today's limit.` : "This starts posting instead of waiting for the post time. It still keeps to today's limit.", confirm: 'Post now' }))) return;
-        const r = await api('/api/run-now', { method: 'POST' });
-        toast(r.ok ? 'Posting started.' : r.reason, !r.ok);
-        renderHome();
-      }),
-    }, 'Post now'));
+    h('div', { class: 'actions' },
+      h('button', {
+        class: 'btn', disabled: sch.running,
+        onclick: () => guard(async () => {
+          if (!(await ask({ title: 'Post now?', body: sch.category ? `This starts posting today's category (${cap(sch.category)}) instead of waiting for the post time. It still keeps to today's limit.` : "This starts posting instead of waiting for the post time. It still keeps to today's limit.", confirm: 'Post now' }))) return;
+          const r = await api('/api/run-now', { method: 'POST' });
+          toast(r.ok ? 'Posting started.' : r.reason, !r.ok);
+          renderHome();
+        }),
+      }, 'Post now'),
+      h('button', {
+        class: 'btn danger', disabled: !sch.running || sch.state === 'stopping',
+        onclick: () => guard(async () => {
+          if (!(await ask({ title: 'Stop posting?', body: 'Posting ends after the post being sent finishes. Posts not yet sent stay in your queue, and tomorrow\'s posting still happens.', confirm: 'Stop posting', danger: true }))) return;
+          const r = await api('/api/stop-run', { method: 'POST' });
+          toast(r.ok ? 'Stopping after the current post.' : r.reason, !r.ok);
+          renderHome();
+        }),
+      }, sch.state === 'stopping' ? 'Stopping…' : 'Stop')));
 }
 
 function updateBanner() {
@@ -250,7 +261,7 @@ function categoryNow(sch, set) {
   return h('div', {},
     sectionHead('Post a category now'),
     h('div', { class: 'tokens' }, kinds.map((k) => h('button', {
-      class: 'chip-btn', type: 'button', disabled: ready(k) === 0 || sch.state === 'sending',
+      class: 'chip-btn', type: 'button', disabled: ready(k) === 0 || sch.running,
       onclick: () => guard(async () => {
         const n = Math.min(ready(k), set.itemsPerDay);
         if (!(await ask({ title: `Post ${k} now?`, body: `Up to ${n} ${k} post${n === 1 ? '' : 's'} go out now, one after another. They count towards today's total.`, confirm: `Post ${k}` }))) return;
