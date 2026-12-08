@@ -116,7 +116,8 @@ const view = $('#view');
 const TABS = ['home', 'posts', 'prices', 'settings', 'log'];
 const TITLES = { home: 'Home', posts: 'Posts', settings: 'Settings', log: 'Log' };
 const BRAND = $('#title').textContent;
-const fromHash = () => (TABS.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'home');
+const canSee = (t) => TABS.includes(t) && (t !== 'log' || !me || me.role === 'admin'); // the Log is for the admin only
+const fromHash = () => (canSee(location.hash.slice(1)) ? location.hash.slice(1) : 'home');
 let tab = fromHash();
 let S = null;          // settings being edited
 let savedJson = '';    // settings as last saved
@@ -912,6 +913,29 @@ function layoutSection() {
     field('Text added at the end of every post', textField('footer', { multiline: true, rows: 3, placeholder: 'For example: To order, message me on 0803…' }), 'Goes where you put {footer}.'));
 }
 
+// What a normal user sees instead of the technical layout editor: a few ready-made styles, no curly braces.
+function simpleLayoutSection() {
+  const current = LAYOUTS.find(([, tpl]) => tpl === S.template);
+  const buttons = LAYOUTS.map(([label, tpl]) => h('button', {
+    class: 'chip-btn', type: 'button', 'aria-pressed': String(S.template === tpl),
+    onclick: () => {
+      S.template = tpl;
+      buttons.forEach((b, i) => { b.classList.toggle('on', LAYOUTS[i][1] === tpl); b.setAttribute('aria-pressed', String(LAYOUTS[i][1] === tpl)); });
+      note.hidden = true;
+      checkDirty();
+    },
+  }, label));
+  buttons.forEach((b, i) => b.classList.toggle('on', LAYOUTS[i][1] === S.template));
+  const note = h('p', { class: 'muted', hidden: !!current }, 'Your posts use a custom layout from before. Pick a style to change it.');
+  return h('section', { class: 'card' },
+    h('h2', {}, 'How your posts look'),
+    h('p', { class: 'muted' }, 'Pick a style. The sample post at the bottom of Settings shows how it will look.'),
+    h('div', { class: 'tokens' }, buttons),
+    note,
+    switchRow('Show sizes', 'When the vendor lists sizes (for example 37-41 on shoes), they are added to your post. Posts without sizes get no sizes line.', S.showSizes, (v) => { S.showSizes = v; checkDirty(); }),
+    field('Text added at the end of every post', textField('footer', { multiline: true, rows: 3, placeholder: 'For example: To order, message me on 0803…' })));
+}
+
 function previewSection() {
   const single = h('pre', { class: 'bubble' }, '…');
   const multi = h('pre', { class: 'bubble' }, '…');
@@ -1039,7 +1063,7 @@ async function renderSettings() {
       field('Round the price up to', selectField('roundUpTo', [[1, 'Nearest 1'], [10, 'Next 10'], [50, 'Next 50'], [100, 'Next 100'], [500, 'Next 500'], [1000, 'Next 1,000']])),
       field('Currency symbol', textField('currency', { maxlength: 5 })),
       switchRow('Post items with no price', 'Turn off to skip vendor posts where no price is found.', S.postItemsWithoutPrice, (v) => (S.postItemsWithoutPrice = v))), `${S.profitPercent}%${S.profitFixed ? ` + ${S.profitFixed}` : ''}`),
-    fold('layout', layoutSection(), 'Your layout'),
+    fold('layout', me.role === 'admin' ? layoutSection() : simpleLayoutSection(), me.role === 'admin' ? 'Your layout' : (LAYOUTS.find(([, tpl]) => tpl === S.template)?.[0] || 'Custom')),
     fold('remove', removeSection(), n(S.removePhrases.length, 'word')),
     fold('brands', brandSection(), S.protectBrands ? `kept${S.brands.length ? ` · ${n(S.brands.length, 'own brand')}` : ''}` : 'off'),
     fold('voice', h('section', {},
@@ -1230,6 +1254,10 @@ async function start() {
   if (!session.user) return showLogin();
   me = session.user;
   meOpen = !!session.open;
+  if (me.role !== 'admin') {
+    document.querySelector('#tabs [data-tab="log"]')?.remove();
+    if (tab === 'log') { tab = 'home'; location.hash = 'home'; }
+  }
   syncTabs();
   show();
   if (me.role === 'admin') api('/api/update/check', { method: 'POST' }).then((u) => { updateInfo = u; if (tab === 'home') guard(renderHome); }).catch(() => {});

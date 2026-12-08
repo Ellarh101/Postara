@@ -351,6 +351,7 @@ h3, .label { color: var(--accent); }
 .s-needs_review { background: var(--rust); color: var(--cream); }
 .chip-btn { background: rgba(204, 130, 91, .16); border-color: var(--copper); color: var(--text); }
 .chip-btn:not(:disabled):active { background: var(--copper); color: var(--deep); }
+.chip-btn.on { background: var(--copper); color: var(--deep); }
 .cat-tag { background: var(--copper); color: var(--deep); }
 .catnum { background: var(--copper); color: var(--deep); }
 .filters button[aria-pressed=true] { background: var(--navy); border-color: var(--navy); color: var(--cream); }

@@ -4,7 +4,7 @@ import express from 'express';
 import { normaliseName, OTHER } from './categories.js';
 import { composeCaption } from './pipeline.js';
 import { localParts } from './scheduler.js';
-import { sanitize } from './settings.js';
+import { LAYOUT_PRESETS, sanitize } from './settings.js';
 import { priceTrends, trendsCsv } from './prices.js';
 import { BackupError, makeBackup, readBackup } from './backup.js';
 
@@ -29,6 +29,9 @@ export function createApi({ store, settings, wa, scheduler, pipeline, ai, aiConf
   const app = express.Router();
   // App updates change the program for everybody on this server, so only the admin may use them.
   const adminOnly = (req, res, next) => (isAdmin() ? next() : res.status(403).json({ error: 'Only the admin can update the app.' }));
+
+  // Technical screens (the raw log) are for the admin only. Hiding a button is not enough: the server refuses too.
+  const adminSees = (req, res, next) => (isAdmin() ? next() : res.status(403).json({ error: 'Only the admin can see this.' }));
 
   // Only the last day is shown anywhere in the app.
   const since = () => Date.now() - Math.min(24, settings.get().recentHours) * 3_600_000;
@@ -100,6 +103,12 @@ export function createApi({ store, settings, wa, scheduler, pipeline, ai, aiConf
   app.get('/settings', (req, res) => res.json(settings.get()));
   app.put('/settings', (req, res) => {
     const body = { ...(req.body || {}) };
+    if (!isAdmin()) {
+      // A normal user picks a ready-made layout. The technical template and price wording are the admin's.
+      delete body.priceSingle;
+      delete body.priceMulti;
+      if (!LAYOUT_PRESETS.includes(body.template)) delete body.template;
+    }
     const zone = sanitize({ timezone: body.timezone }, settings.get()).timezone;
     const today = localParts(new Date(), zone).day;
     // The page says "start the rotation today" without knowing the date in the seller's time zone.
@@ -256,7 +265,7 @@ export function createApi({ store, settings, wa, scheduler, pipeline, ai, aiConf
     }
   });
 
-  app.get('/log', (req, res) => res.json(store.recentLogs(150)));
+  app.get('/log', adminSees, (req, res) => res.json(store.recentLogs(150)));
 
   return app;
 }
