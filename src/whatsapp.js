@@ -19,6 +19,7 @@ import makeWASocket, {
 } from '@whiskeysockets/baileys';
 import { ConnectionError } from './errors.js';
 import { createGrouper } from './grouping.js';
+import { describeUnmatched, makeUnmatchedLimiter, summariseOutcomes } from './vendorlog.js';
 
 function withTimeout(promise, ms) {
   let t;
@@ -44,6 +45,7 @@ export function createWhatsApp({ config, store, getSettings }) {
   const sentCache = new Map();   // recently sent messages, so WhatsApp can ask us to resend them
   const grouper = createGrouper({ store });
   let queue = Promise.resolve(); // incoming messages are handled one at a time
+  const allowUnmatchedLog = makeUnmatchedLimiter();
 
   const isOpen = () => !!sock && state.connection === 'open';
 
@@ -122,10 +124,18 @@ export function createWhatsApp({ config, store, getSettings }) {
     return getSettings().vendorChats.find((v) => ids.includes(v.jid));
   }
 
+  const kindOf = (j) => (j?.endsWith('@g.us') ? 'group' : isLid(j) ? 'lid' : isPn(j) ? 'phone' : 'other');
+
+  // Returns what happened to the message ({ r: reason, vendor, ... }) so the log can explain a post that never shows up.
   async function handleMessage(m) {
-    if (!m.message || m.key.fromMe) return;
+    if (m.key.fromMe) return null;
+    if (!m.message) {
+      // WhatsApp sometimes hands over a message it could not open (after a reconnect, for example).
+      const v = matchVendor(m);
+      return v ? { r: 'no-content', vendor: v.name } : null;
+    }
     const jid = m.key.remoteJid;
-    if (!jid || jid.endsWith('@broadcast') || jid.endsWith('@newsletter')) return;
+    if (!jid || jid.endsWith('@broadcast') || jid.endsWith('@newsletter')) return null;
 
     if (jid.endsWith('@g.us')) store.upsertChat(jid, null, 'group');
     else if (isPn(jid) || isLid(jid)) {
@@ -138,11 +148,17 @@ export function createWhatsApp({ config, store, getSettings }) {
     }
 
     const vendor = matchVendor(m);
-    if (!vendor) return;
+    if (!vendor) {
+      const t = getContentType(normalizeMessageContent(m.message));
+      if (t === 'imageMessage' || t === 'videoMessage') {
+        return { r: 'unmatched-media', type: t, name: jid.endsWith('@g.us') ? '' : m.pushName || '', kind: kindOf(jid), altKind: m.key.remoteJidAlt ? kindOf(m.key.remoteJidAlt) : '' };
+      }
+      return null;
+    }
 
     const settings = getSettings();
     const sentAt = Number(m.messageTimestamp) * 1000 || Date.now();
-    if (Date.now() - sentAt > settings.recentHours * 3_600_000) return; // too old: the vendor posted it a while ago
+    if (Date.now() - sentAt > settings.recentHours * 3_600_000) return { r: 'too-old', vendor: vendor.name }; // too old: the vendor posted it a while ago
 
     const content = normalizeMessageContent(m.message);
     const type = getContentType(content);
@@ -155,10 +171,10 @@ export function createWhatsApp({ config, store, getSettings }) {
       const text = (content.conversation || content.extendedTextMessage?.text || '').trim();
       const r = grouper.text({ jid, sender, text, sentAt, now, settleMs });
       if (r.action === 'late') store.log('info', `Caption added to post #${r.id} (it arrived after the pictures)`);
-      return;
+      return { r: 'text', vendor: vendor.name };
     }
-    if (type !== 'imageMessage' && type !== 'videoMessage') return;
-    if (store.hasMessage(key)) return;
+    if (type !== 'imageMessage' && type !== 'videoMessage') return { r: 'other-type', vendor: vendor.name, type };
+    if (store.hasMessage(key)) return { r: 'seen', vendor: vendor.name };
 
     const media = content[type];
     const isVideo = type === 'videoMessage';
@@ -166,7 +182,7 @@ export function createWhatsApp({ config, store, getSettings }) {
     const hash = crypto.createHash('sha1').update(buffer).digest('hex');
     if (store.hasHash(hash)) {
       store.log('info', `Ignored a repeat picture from ${vendor.name}`);
-      return;
+      return { r: 'repeat', vendor: vendor.name };
     }
 
     const mime = media.mimetype || (isVideo ? 'video/mp4' : 'image/jpeg');
@@ -185,6 +201,15 @@ export function createWhatsApp({ config, store, getSettings }) {
 
     const r = grouper.picture({ jid, sender, vendor, entry, key, caption, sentAt, now, settleMs });
     if (r.action === 'created') store.log('info', `New post #${r.id} from ${vendor.name}`);
+    return { r: 'media', vendor: vendor.name };
+  }
+
+  // One short line per vendor per batch, plus a few lines about pictures from chats that are not saved vendors.
+  function reportOutcomes(batchType, outcomes) {
+    for (const l of summariseOutcomes(batchType, outcomes)) store.log(l.level, l.msg);
+    for (const o of outcomes) {
+      if (o?.r === 'unmatched-media' && allowUnmatchedLog()) store.log('info', describeUnmatched(o));
+    }
   }
 
   // ---------- connection ----------
@@ -252,9 +277,11 @@ export function createWhatsApp({ config, store, getSettings }) {
         store.log('info', `Ignored ${messages.length} message(s) of type "${type}"`);
         return;
       }
+      const outcomes = [];
       for (const m of messages) {
-        queue = queue.then(() => handleMessage(m)).catch((e) => store.log('error', `Could not read a message: ${e.message}`));
+        queue = queue.then(() => handleMessage(m)).then((o) => { outcomes.push(o); }).catch((e) => store.log('error', `Could not read a message: ${e.message}`));
       }
+      queue = queue.then(() => reportOutcomes(type, outcomes)).catch(() => {});
     });
 
     // WhatsApp's answer to messages we sent: accepted, or rejected with an error code
@@ -419,5 +446,6 @@ export function createWhatsApp({ config, store, getSettings }) {
     sendText,
     sendTestStatus,
     getState: () => ({ connection: state.connection, qr: state.qr, me: state.me }),
+    _handleMessage: handleMessage, // for tests only
   };
 }
